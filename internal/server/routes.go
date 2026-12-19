@@ -74,6 +74,12 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/jobs/{id}/enabled", priv(s.apiJobEnabled))
 	m.HandleFunc("POST /api/jobs/{id}/cancel", priv(s.apiJobCancel))
 	m.HandleFunc("GET /api/jobs/{id}/snapshots", priv(s.apiJobSnapshots))
+	m.HandleFunc("GET /api/jobs/{id}/files", priv(s.apiJobFiles))
+	m.HandleFunc("GET /api/jobs/{id}/download", priv(s.apiJobDownload))
+	m.HandleFunc("POST /api/jobs/{id}/restore", priv(s.apiJobRestore))
+	m.HandleFunc("GET /api/restores", priv(s.apiRestores))
+	m.HandleFunc("GET /api/restores/{id}", priv(s.apiRestore))
+	m.HandleFunc("POST /api/restores/{id}/cancel", priv(s.apiRestoreCancel))
 
 	m.HandleFunc("GET /api/sizes", priv(s.apiSizes))
 	m.HandleFunc("GET /api/metrics", priv(s.apiMetrics))

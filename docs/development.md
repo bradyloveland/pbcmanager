@@ -5,12 +5,12 @@
 ```
 cmd/pbcm/          The server program and its commands (serve, setup-code, passwd, totp-reset, network, rollback)
 cmd/pbcm-runner/   The program installed on clients (always linux/amd64)
-internal/backups/   Destination and job checks, building each client's bundle, the server's own PBS calls
+internal/backups/   Destination and job checks, building each client's bundle, the server's own PBS calls (status, snapshots, browsing and downloading files)
 internal/bundle/    What the server sends clients and what they report back (shared by pbcm and pbcm-runner)
 internal/clients/   Adding, checking, browsing, repairing and removing clients; sending settings, Run now,
                     cancel, collecting runs and logs (sync.go); setup.sh runs on the client
 internal/clients/clienttest/  A fake client machine for tests: SSH server + the real pbcm-runner code
-internal/runner/    pbcm-runner's commands (detect, browse, uninstall) and its forced-command parser
+internal/runner/    pbcm-runner's commands (detect, browse, backups, restores, uninstall) and its forced-command parser
 internal/sshx/      The server's SSH key, host key probing and pinning, running commands
 internal/alerts/    Email alerts: SMTP settings and sending, deciding what to alert about (failed, missed, unreachable)
 internal/auth/      Password hashing, TOTP, recovery codes, sign-in throttling
@@ -105,9 +105,9 @@ Install the tools with `brew install go shellcheck` (or your package manager) an
 | `alerts` | Settings checks (no header injection, no password over plain SMTP), sending through a local SMTP server. Covers: <ul><li>failure alerts with log tail, link and "reported late"</li><li>one alert per run</li><li>delivery errors recorded</li><li>missed backups, only judged after the client was heard from, in the client's time zone</li><li>outages and recovery</li></ul> |
 | `bundle` | Schedules to systemd `OnCalendar=` and "next run" agreeing, bundle checks and hashing, error summaries |
 | `backups` | Destination and job checks (secrets kept when left blank), bundle building, the PBS wrapper against a fake client |
-| `clients` (CI only, `e2e` job) | `TestEndToEnd`: a client container and a **real Proxmox Backup Server** container, both booting systemd. Covers: <ul><li>setup</li><li>timers and `systemd-creds`-encrypted credentials</li><li>a real backup and its snapshot listed from the server</li><li>a missing folder</li><li>cancelling a slow backup</li><li>uninstall, including removal of the account</li></ul> |
-| `runner` | Apply (secrets never in `bundle.json`, timers added and removed), runs to several destinations with the right environment, failures, cancel, interrupted runs, history pruning, the backup command line. Also command splitting (round-trips with the server's quoting, ignores shell syntax), detect, browse, uninstall removing only its own files and keeping the account when the server shares the machine |
-| `server` | The real server on local ports. Covers: <ul><li>setup code and throttling</li><li>sign-in, cookies, CSRF header</li><li>two-step sign-in with replay and recovery codes</li><li>sessions surviving a restart</li><li>settings</li><li>base path and trusted proxies</li><li>HTTPS and the HTTP redirect</li><li>network changes confirmed, undone, timed out, blocked by a busy port</li><li>switching to an uploaded certificate on the same port</li><li>alert settings (write-only password, test email), and a failed backup on a client sending an alert</li></ul> |
+| `clients` (CI only, `e2e` job) | `TestEndToEnd`: a client container and a **real Proxmox Backup Server** container, both booting systemd. Covers: <ul><li>setup</li><li>timers and `systemd-creds`-encrypted credentials</li><li>a real backup and its snapshot listed from the server</li><li>a missing folder</li><li>cancelling a slow backup</li><li>browsing and downloading through PBS's API, and restoring files to the client (keeping, replacing, another folder)</li><li>uninstall, including removal of the account</li></ul> |
+| `runner` | Apply (secrets never in `bundle.json`, timers added and removed), runs to several destinations with the right environment, failures, cancel, interrupted runs, history pruning, the backup command line. Also command splitting (round-trips with the server's quoting, ignores shell syntax), detect, browse, uninstall removing only its own files and keeping the account when the server shares the machine. Restores: keeping or replacing existing files, another folder, patterns with special characters, failures and cancels leaving nothing behind, refusing backups the client didn't make |
+| `server` | The real server on local ports. Covers: <ul><li>setup code and throttling</li><li>sign-in, cookies, CSRF header</li><li>two-step sign-in with replay and recovery codes</li><li>sessions surviving a restart</li><li>settings</li><li>base path and trusted proxies</li><li>HTTPS and the HTTP redirect</li><li>network changes confirmed, undone, timed out, blocked by a busy port</li><li>switching to an uploaded certificate on the same port</li><li>alert settings (write-only password, test email), and a failed backup on a client sending an alert</li><li>browsing and downloading from a backup (against a fake PBS API), restoring to a fake client, encrypted jobs</li></ul> |
 
 CI (`.github/workflows/ci.yml`) also installs the built package on an Ubuntu runner with systemd. It checks that the server answers over HTTPS and finishes setup through the API. Then it upgrades in place with a new port, and uninstalls with `--purge`.
 

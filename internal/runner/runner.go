@@ -176,6 +176,31 @@ func Dispatch(env *Env, args []string) error {
 			return Start(env, args[1])
 		}
 		return Cancel(env, args[1])
+	case "restore-start":
+		return RestoreStart(env, env.Stdin)
+	case "restore-run":
+		if len(args) < 2 {
+			return &UsageError{"restore-run needs a restore ID"}
+		}
+		cancel := make(chan struct{})
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+		go func() { <-sigs; close(cancel) }()
+		return RestoreRun(env, args[1], cancel)
+	case "restore-status":
+		if len(args) < 2 {
+			return &UsageError{"restore-status needs a restore ID"}
+		}
+		var offset int64
+		if len(args) > 2 {
+			offset = parseInt(args[2])
+		}
+		return RestoreStatus(env, args[1], offset)
+	case "restore-cancel":
+		if len(args) < 2 {
+			return &UsageError{"restore-cancel needs a restore ID"}
+		}
+		return RestoreCancel(env, args[1])
 	case "status":
 		var since int64
 		if len(args) > 1 {

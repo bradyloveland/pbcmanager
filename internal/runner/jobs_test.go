@@ -402,7 +402,7 @@ func TestBackupCommand(t *testing.T) {
 	j := &bundle.Job{BackupID: "nas", Shares: []bundle.Share{{Path: "/srv/a", Archive: "a"}, {Path: "/srv/b", Archive: "b"}},
 		ChangeDetection: "metadata", Rate: "20 MiB", Excludes: []string{"lost+found"}, Keyfile: "/root/k"}
 	got := strings.Join(BackupCommand("pbc", j), " ")
-	want := "pbc backup a.pxar:/srv/a b.pxar:/srv/b --backup-id nas --change-detection-mode metadata --rate 20MiB --exclude lost+found --keyfile /root/k"
+	want := "pbc backup a.pxar:/srv/a b.pxar:/srv/b --backup-id nas --change-detection-mode metadata --rate 20MiB --exclude lost+found --exclude .pbcm-restore-* --keyfile /root/k"
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

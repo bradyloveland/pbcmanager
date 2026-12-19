@@ -17,6 +17,8 @@ In the PBS web UI:
 
 If **Destination space** on the Dashboard shows a permission error, also give the token the read-only **DatastoreAudit** role on the same path.
 
+To [browse and restore files](restore.md) from backups made with a different token, also give this token the read-only **DatastoreReader** role.
+
 ## Get the fingerprint
 
 PBS uses a self-signed certificate unless you've replaced it. Find its fingerprint on the PBS **Dashboard → Show Fingerprint**, or run `proxmox-backup-manager cert info` on the PBS host. Clients check it before trusting the server.

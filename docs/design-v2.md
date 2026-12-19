@@ -22,7 +22,6 @@ The project isn't affiliated with or endorsed by Proxmox Server Solutions GmbH. 
 - A resident agent: nothing on a client runs all the time or listens on a port. (The small program the server installs on clients only runs when systemd or an SSH command starts it. See [What gets installed on a client](#what-gets-installed-on-a-client).)
 - Exposing the server or clients to the public internet. Clients must be reachable by SSH from the server, on the LAN or over a VPN such as Tailscale, NetBird or WireGuard. The server works behind a reverse proxy, but the design assumes a private network.
 - Windows or macOS clients (PBS has no client for them).
-- Restoring from the web UI. Restores stay in the PBS web interface or `proxmox-backup-client restore`. This could be a later 2.x feature.
 
 ## Versions and branches
 
@@ -324,6 +323,7 @@ Everything in 1.2.0, now per client:
   - Protect the server: VPN only, two-step sign-in, updates kept current.
   - A later 2.x option could let a client accept only destinations approved during root setup.
 - **Server compromise doesn't give a shell on clients.** The `pbcm` account can only run `pbcm-runner`, and the runner only does the commands listed above.
+  - Restores write files as root, so a client only restores snapshots it made itself. It records each snapshot from its backup log, and checks older ones against its run logs. The server's token could upload a crafted snapshot, but it can't replace one the client wrote, because DatastoreBackup can't delete or overwrite snapshots.
 - **PBS tokens with only `DatastoreBackup` on a per-client namespace can't delete backups.** Even a compromised client or server can't erase existing backup history.
 - **Releases and runner updates are signed,** and checked on both server and client.
 

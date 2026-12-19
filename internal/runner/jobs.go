@@ -393,6 +393,8 @@ func BackupCommand(client string, j *bundle.Job) []string {
 	for _, x := range j.Excludes {
 		cmd = append(cmd, "--exclude", x)
 	}
+	// A restore in progress unpacks into a folder like this one.
+	cmd = append(cmd, "--exclude", stagingPrefix+"*")
 	if j.Keyfile != "" {
 		cmd = append(cmd, "--keyfile", j.Keyfile)
 	}
@@ -423,44 +425,12 @@ func (e *Env) backupOne(job *bundle.Job, d bundle.Destination, r *bundle.Run, to
 		fail("These folders don't exist or aren't mounted: " + strings.Join(missing, ", "))
 		return
 	}
-	if job.Keyfile != "" {
-		if _, err := os.Stat(e.path(job.Keyfile)); err != nil {
-			fail("The encryption key file " + job.Keyfile + " doesn't exist.")
-			return
-		}
-	}
-	client := e.ClientBin
-	if client == "" {
-		client = "proxmox-backup-client"
-	}
-	if _, err := exec.LookPath(client); err != nil {
-		fail("proxmox-backup-client isn't installed on this machine. Use Repair to install it.")
-		return
-	}
-	secretPath, cleanup, err := e.credFile(credName("dest", d.ID), r.ID)
+	client, env, cleanup, err := e.pbsEnv(job, d, r.ID)
 	if err != nil {
 		fail(capital(err.Error()) + ".")
 		return
 	}
 	defer cleanup()
-	defer os.RemoveAll(e.path(filepath.Join(RuntimeDir, r.ID)))
-	env := append(os.Environ(), "PBS_REPOSITORY="+d.Repository, "PBS_PASSWORD_FILE="+secretPath)
-	if d.Fingerprint != "" {
-		env = append(env, "PBS_FINGERPRINT="+d.Fingerprint)
-	}
-	if d.Namespace != "" {
-		env = append(env, "PBS_NAMESPACE="+d.Namespace)
-	}
-	if job.KeyfilePassword != "" || fileExists(e.path(filepath.Join(CredDir, credName("key", job.ID)+".secret"))) ||
-		fileExists(e.path(filepath.Join(CredDir, credName("key", job.ID)+".cred"))) {
-		keyPath, keyCleanup, err := e.credFile(credName("key", job.ID), r.ID)
-		if err != nil {
-			fail(capital(err.Error()) + ".")
-			return
-		}
-		defer keyCleanup()
-		env = append(env, "PBS_ENCRYPTION_PASSWORD_FILE="+keyPath)
-	}
 
 	args := BackupCommand(client, job)
 	note("Backing up %d folder(s) to %s (%s)", len(job.Shares), d.Name, d.Repository)
@@ -505,10 +475,60 @@ func (e *Env) backupOne(job *bundle.Job, d bundle.Destination, r *bundle.Run, to
 	case cancelled:
 		e.finish(r, bundle.Cancelled, &code, "Cancelled while running.")
 	case waitErr == nil && code == 0:
+		e.recordSnapshot(job, d.ID, r.ID)
 		e.finish(r, bundle.Success, &code, "Backup finished.")
 	default:
 		e.finish(r, bundle.Failed, &code, bundle.SummarizeError(tail(filepath.Join(e.runDir(r.ID), "log"), 8000)))
 	}
+}
+
+// pbsEnv finds proxmox-backup-client and builds its environment for a job and
+// destination: repository, the secrets as files (decrypted into memory for
+// the length of the task), and the encryption key's password.
+func (e *Env) pbsEnv(job *bundle.Job, d bundle.Destination, taskID string) (string, []string, func(), error) {
+	if job.Keyfile != "" {
+		if _, err := os.Stat(e.path(job.Keyfile)); err != nil {
+			return "", nil, nil, errors.New("the encryption key file " + job.Keyfile + " doesn't exist")
+		}
+	}
+	client := e.ClientBin
+	if client == "" {
+		client = "proxmox-backup-client"
+	}
+	if _, err := exec.LookPath(client); err != nil {
+		return "", nil, nil, errors.New("proxmox-backup-client isn't installed on this machine. Use Repair to install it")
+	}
+	var cleanups []func()
+	cleanup := func() {
+		for _, c := range cleanups {
+			c()
+		}
+		os.RemoveAll(e.path(filepath.Join(RuntimeDir, taskID)))
+	}
+	secretPath, done, err := e.credFile(credName("dest", d.ID), taskID)
+	if err != nil {
+		cleanup()
+		return "", nil, nil, err
+	}
+	cleanups = append(cleanups, done)
+	env := append(os.Environ(), "PBS_REPOSITORY="+d.Repository, "PBS_PASSWORD_FILE="+secretPath)
+	if d.Fingerprint != "" {
+		env = append(env, "PBS_FINGERPRINT="+d.Fingerprint)
+	}
+	if d.Namespace != "" {
+		env = append(env, "PBS_NAMESPACE="+d.Namespace)
+	}
+	if job.KeyfilePassword != "" || fileExists(e.path(filepath.Join(CredDir, credName("key", job.ID)+".secret"))) ||
+		fileExists(e.path(filepath.Join(CredDir, credName("key", job.ID)+".cred"))) {
+		keyPath, done, err := e.credFile(credName("key", job.ID), taskID)
+		if err != nil {
+			cleanup()
+			return "", nil, nil, err
+		}
+		cleanups = append(cleanups, done)
+		env = append(env, "PBS_ENCRYPTION_PASSWORD_FILE="+keyPath)
+	}
+	return client, env, cleanup, nil
 }
 
 func (e *Env) finish(r *bundle.Run, status string, code *int, summary string) {
