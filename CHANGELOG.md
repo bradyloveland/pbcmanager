@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-18
+
 ### Added
 - **Restore files from the web UI.** On a job's page, click **Browse files** next to a snapshot. You can then:
   - look through the backup's folders
@@ -173,7 +175,8 @@ First public release.
 ### Added
 - Initial release: destinations, backup jobs with schedules, folder browser, exclusions, speed limits, encryption keys, live logs, run cancellation, snapshot listing, email failure alerts, HTTPS with a self-signed certificate, systemd installer.
 
-[Unreleased]: https://github.com/bradyloveland/pbcmanager/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/bradyloveland/pbcmanager/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/bradyloveland/pbcmanager/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/bradyloveland/pbcmanager/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/bradyloveland/pbcmanager/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/bradyloveland/pbcmanager/compare/v2.2.1...v2.3.0
