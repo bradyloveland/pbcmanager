@@ -413,7 +413,8 @@ func (m *Manager) Poll(ctx context.Context) {
 				_, err := m.SyncClient(cctx, c.ID)
 				every := m.Sync.IdleEvery
 				if err == nil {
-					if active, _ := m.store.ListRuns(store.RunFilter{ClientID: c.ID, Statuses: []string{bundle.Running}, Limit: 1}); len(active) > 0 || m.isMeasuring(c.ID) {
+					restoring := m.syncRestores(cctx, c.ID)
+					if active, _ := m.store.ListRuns(store.RunFilter{ClientID: c.ID, Statuses: []string{bundle.Running}, Limit: 1}); len(active) > 0 || m.isMeasuring(c.ID) || restoring {
 						every = m.Sync.ActiveEvery
 					}
 				}

@@ -1,10 +1,12 @@
 package clients
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,8 +144,71 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("backup figures from the real client: %+v", r.Stats)
 	}
 	t.Logf("figures: read %d, uploaded %d, reused %d, %d archive(s)", r.Stats.Read, r.Stats.Uploaded, r.Stats.Reused, len(r.Stats.Archives))
-	if snaps, err := pbs.Snapshots(ctx, d, ok.BackupID); err != nil || len(snaps) != 1 {
+	// Newest first; a reused PBS may hold older ones from earlier runs.
+	snaps, err := pbs.Snapshots(ctx, d, ok.BackupID)
+	if err != nil || len(snaps) == 0 || snaps[0].Time < r.Started-60 {
 		t.Fatalf("snapshot on PBS: %+v %v", snaps, err)
+	}
+
+	// Browse the backup and download a file, through PBS's API.
+	arch, found := backups.ArchiveIn(snaps[0].Files, "data")
+	if !found || !arch.Split {
+		t.Fatalf("archive in %v: %+v", snaps[0].Files, arch)
+	}
+	ref := backups.FileRef{BackupID: ok.BackupID, Time: snaps[0].Time, Archive: arch, Path: "/"}
+	entries, err := pbs.ListFiles(ctx, d, ref)
+	if err != nil || !slices.ContainsFunc(entries, func(e backups.FileEntry) bool { return e.Path == "/apt" && e.Type == "dir" }) {
+		t.Fatalf("listing the backup: %v %+v", err, entries)
+	}
+	original, _ := asRoot("cat /etc/host.conf")
+	ref.Path = "/host.conf"
+	var dl bytes.Buffer
+	if err := pbs.Download(ctx, d, ref, func() {}, &dl); err != nil || dl.String() != original {
+		t.Fatalf("download: %v %q, want %q", err, dl.String(), original)
+	}
+
+	// Restore to the client: a deleted file comes back, a changed one is
+	// kept, then replaced; a folder goes to another place.
+	restore := func(req bundle.RestoreRequest) *store.Restore {
+		t.Helper()
+		req.JobID, req.DestinationID, req.Snapshot, req.Archive = ok.ID, "pbs", snaps[0].Time, "data"
+		rs, err := m.StartRestore(ctx, req)
+		if err != nil {
+			t.Fatalf("start restore: %v", err)
+		}
+		deadline := time.Now().Add(3 * time.Minute)
+		for time.Now().Before(deadline) && rs.Status == bundle.Running {
+			time.Sleep(2 * time.Second)
+			if rs, err = m.RefreshRestore(ctx, rs.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Logf("restore log:\n%s", rs.Log)
+		return rs
+	}
+	if _, err := m.StartRestore(ctx, bundle.RestoreRequest{JobID: ok.ID, DestinationID: "pbs", Snapshot: snaps[0].Time - 1, Archive: "data",
+		Paths: []string{"/host.conf"}}); err == nil || !strings.Contains(err.Error(), "only restore backups it made itself") {
+		t.Fatalf("a backup the client didn't make: %v", err)
+	}
+	asRoot("cp /etc/debian_version /root/dv && rm /etc/debian_version && echo changed > /etc/host.conf")
+	rs := restore(bundle.RestoreRequest{Paths: []string{"/debian_version", "/host.conf"}})
+	if rs.Status != bundle.Success || rs.Restored != 1 || rs.Skipped != 1 {
+		t.Fatalf("restore keeping files: %+v", rs)
+	}
+	if out, _ := asRoot("cmp /etc/debian_version /root/dv && cat /etc/host.conf && ls -a /etc | grep -c pbcm-restore"); out != "changed\n0\n" {
+		t.Fatalf("after restore: %q", out)
+	}
+	if rs = restore(bundle.RestoreRequest{Paths: []string{"/host.conf"}, Overwrite: true}); rs.Status != bundle.Success || rs.Restored != 1 {
+		t.Fatalf("restore replacing files: %+v", rs)
+	}
+	if out, _ := asRoot("cat /etc/host.conf"); out != original {
+		t.Fatalf("host.conf wasn't replaced: %q", out)
+	}
+	if rs = restore(bundle.RestoreRequest{Paths: []string{"/apt"}, Folder: "/root/restored"}); rs.Status != bundle.Success || rs.Restored == 0 {
+		t.Fatalf("restore to another folder: %+v", rs)
+	}
+	if _, code := asRoot("diff -r /etc/apt /root/restored/apt"); code != 0 {
+		t.Fatal("the restored folder differs from the original")
 	}
 
 	if r := runUntilDone(missing); r.Status != bundle.Failed || !strings.Contains(r.Summary, "don't exist or aren't mounted") {

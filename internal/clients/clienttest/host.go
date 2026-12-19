@@ -33,13 +33,31 @@ const (
 // FakeClientScript stands in for proxmox-backup-client. A folder path
 // containing "fail" fails, one containing "slow" runs until interrupted, and
 // one containing "progress" takes 30 seconds, reporting progress every 2.
+// A backup reports its snapshot as $PBCM_FAKE_SNAPSHOT (or now).
+// A restore writes "restored" to each --pattern path under the target (two
+// files inside it if the path contains "dir"), or all.txt without patterns.
 const FakeClientScript = `#!/bin/sh
 if [ "$1" = version ]; then echo "client version: 3.4.1"; exit 0; fi
 echo "args: $*"
 echo "repo=$PBS_REPOSITORY ns=$PBS_NAMESPACE"
 [ -f "$PBS_PASSWORD_FILE" ] || { echo "Error: no password file"; exit 1; }
+if [ "$1" = backup ]; then id=; prev=; for a in "$@"; do [ "$prev" = --backup-id ] && id="$a"; prev="$a"; done
+  echo "Starting backup: host/$id/${PBCM_FAKE_SNAPSHOT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; fi
 case "$*" in *fail*) echo "Error: connection refused"; exit 255;; esac
 case "$*" in *slow*) trap 'echo "stopping on SIGINT"; exit 130' INT; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done;; esac
+if [ "$1" = restore ]; then
+  dest="$4"; shift 4; any=
+  mkdir -p "$dest"
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --pattern ]; then p=$(printf %s "$2" | sed 's/\\\(.\)/\1/g'); any=1
+      case "$p" in *dir*) mkdir -p "$dest$p"; echo restored > "$dest$p/one.txt"; echo restored > "$dest$p/two.txt";;
+        *) mkdir -p "$(dirname "$dest$p")"; echo restored > "$dest$p";; esac
+      shift 2
+    else shift; fi
+  done
+  [ -n "$any" ] || echo restored > "$dest/all.txt"
+  echo "restore complete"; exit 0
+fi
 case "$*" in *progress*) trap 'echo "stopping on SIGINT"; exit 130' INT
   echo "Upload directory '/srv/progress' to '$PBS_REPOSITORY' as progress.ppxar.didx"; i=1
   while [ $i -le 15 ]; do sleep 2; echo "processed $((i*256)) KiB in ${i}m, uploaded $((i*16)) KiB"; i=$((i+1)); done;; esac
@@ -481,14 +499,41 @@ func (h *Host) env(stdin io.Reader, stdout, stderr io.Writer) *runner.Env {
 			if n := len(args); n >= 2 && args[n-2] == "measure-run" {
 				return "", runner.MeasureRun(h.env(nil, io.Discard, io.Discard), args[n-1])
 			}
+			if n := len(args); n >= 2 && args[n-2] == "restore-run" {
+				h.startTask("restore:"+args[n-1], func(cancel chan struct{}) {
+					_ = runner.RestoreRun(h.env(nil, io.Discard, io.Discard), args[n-1], cancel)
+				})
+			}
 		}
 		return "", nil
 	}
 	return env
 }
 
+// startTask runs fn in the background as the unit named key, until it
+// returns or the unit is stopped (cancel is closed).
+func (h *Host) startTask(key string, fn func(cancel chan struct{})) {
+	cancel := make(chan struct{})
+	h.mu.Lock()
+	h.active[key] = cancel
+	h.runs.Add(1)
+	h.mu.Unlock()
+	go func() {
+		defer h.runs.Done()
+		fn(cancel)
+		h.mu.Lock()
+		if h.active[key] == cancel {
+			delete(h.active, key)
+		}
+		h.mu.Unlock()
+	}()
+}
+
 func (h *Host) systemctl(args []string) (string, error) {
 	unitJob := func(unit string) string {
+		if id, ok := strings.CutPrefix(unit, "pbcm-restore-"); ok {
+			return "restore:" + strings.TrimSuffix(id, ".service")
+		}
 		return strings.TrimSuffix(strings.TrimPrefix(unit, "pbcm-job@"), ".service")
 	}
 	switch args[0] {
@@ -503,21 +548,9 @@ func (h *Host) systemctl(args []string) (string, error) {
 		return "inactive\n", fmt.Errorf("exit status 3")
 	case "start":
 		id := unitJob(args[len(args)-1])
-		cancel := make(chan struct{})
-		h.mu.Lock()
-		h.active[id] = cancel
-		h.runs.Add(1)
-		h.mu.Unlock()
-		go func() {
-			defer h.runs.Done()
-			env := h.env(nil, io.Discard, io.Discard)
-			_ = runner.RunJob(env, id, cancel)
-			h.mu.Lock()
-			if h.active[id] == cancel {
-				delete(h.active, id)
-			}
-			h.mu.Unlock()
-		}()
+		h.startTask(id, func(cancel chan struct{}) {
+			_ = runner.RunJob(h.env(nil, io.Discard, io.Discard), id, cancel)
+		})
 		return "", nil
 	case "stop":
 		id := unitJob(args[len(args)-1])

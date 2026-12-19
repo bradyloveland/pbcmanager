@@ -63,6 +63,7 @@ It prints the web address and a one-time **setup code**. Open the address, enter
 - [Installing the server](docs/guide/install.md), including an LXC recipe and the installer's options
 - [Setting up Proxmox Backup Server](docs/guide/pbs.md): users, API tokens and permissions
 - [Clients](docs/guide/clients.md): adding, repairing and removing them
+- [Restoring files](docs/guide/restore.md): browsing backups, downloading files and restoring them to a client
 - [Updates](docs/guide/updates.md)
 - [Moving from PBS Backup Manager 1.x](docs/guide/moving-from-1x.md)
 - [Troubleshooting](docs/guide/troubleshooting.md), including the recovery commands

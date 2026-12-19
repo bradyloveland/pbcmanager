@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Restore files from the web UI.** On a job's page, click **Browse files** next to a snapshot. You can then:
+  - look through the backup's folders
+  - download a file, or a folder as a `.zip`
+  - restore files and folders to the client
+
+  A restore can go back where the files came from or to another folder. It can either keep files that already exist or replace them with the backup's copy. The client unpacks the files next to where they go and moves them into place only once they have all arrived, so a failed or cancelled restore changes nothing. Each job lists its recent restores. For safety, a client only restores backups it made itself. See [Restoring files](docs/guide/restore.md).
+
 ## [2.5.0] - 2026-11-23
 
 ### Added

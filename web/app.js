@@ -176,6 +176,8 @@ const routes = [
   [/^#\/jobs\/new\/(\w+)$/, "jobs", (client, t) => viewJobForm(null, t, client)],
   [/^#\/jobs\/(\w+)\/edit$/, "jobs", viewJobForm],
   [/^#\/jobs\/(\w+)$/, "jobs", viewJobDetail],
+  [/^#\/jobs\/(\w+)\/restore\/(\w+)\/(\d+)$/, "jobs", viewRestoreBrowser],
+  [/^#\/restores\/([\w-]+)$/, "jobs", viewRestore],
   [/^#\/destinations$/, "destinations", viewDestinations],
   [/^#\/destinations\/new$/, "destinations", t => viewDestinationForm(null, t)],
   [/^#\/destinations\/(\w+)$/, "destinations", viewDestinationForm],
@@ -713,6 +715,7 @@ async function viewJobDetail(id, token) {
     <div class="cols"><div class="stack">
       <div class="panel"><h2>Recent runs</h2><div id="runs" class="tablewrap"><div class="loading">Loading…</div></div></div>
       <div class="panel"><h2>Snapshots on the server</h2><div id="snaps"><div class="loading">Asking the server…</div></div></div>
+      <div class="panel"><h2>Restores</h2><div id="restores"><div class="loading">Loading…</div></div></div>
     </div>
     <div class="stack">
     <div class="panel"><h2>Size</h2><div id="jsize"><div class="loading">Loading…</div></div></div>
@@ -747,8 +750,10 @@ async function viewJobDetail(id, token) {
   };
   let lastSizes = "";
   const drawRuns = async () => {
-    const [{runs}, {job}, {sizes}] = await Promise.all([api("GET", `/runs?job=${id}&limit=25`), api("GET", `/jobs/${id}`), api("GET", "/sizes")]);
+    const [{runs}, {job}, {sizes}, {restores}] = await Promise.all([api("GET", `/runs?job=${id}&limit=25`), api("GET", `/jobs/${id}`), api("GET", "/sizes"),
+      api("GET", `/restores?job=${id}&limit=10`)]);
     if (token !== routeToken) return;
+    $("#restores").innerHTML = restoresTable(restores);
     // Only redraw sizes when they change, so the buttons don't flicker.
     const key = JSON.stringify(sizes.jobs[id] || null);
     if (key !== lastSizes) { lastSizes = key; drawSize(sizes); }
@@ -767,12 +772,201 @@ async function viewJobDetail(id, token) {
   api("GET", `/jobs/${id}/snapshots`).then(({destinations}) => {
     if (token !== routeToken) return;
     $("#snaps").innerHTML = destinations.map(d => `<h3 class="mt-12">${esc(d.destination_name)}</h3>
-      <p class="hint m-0 mb-14">Stored in <span class="mono">${d.namespace ? esc(d.namespace) + "/" : ""}${esc(d.group)}</span>. Restore files from the PBS web interface or with <span class="mono">proxmox-backup-client restore</span>.</p>
-      ${d.error ? `<div class="result bad">${esc(d.error)}</div>` : d.snapshots.length ? `<div class="tablewrap"><table><thead><tr><th>Taken</th><th>Size</th><th>Verified</th></tr></thead><tbody>
+      <p class="hint m-0 mb-14">Stored in <span class="mono">${d.namespace ? esc(d.namespace) + "/" : ""}${esc(d.group)}</span>. Browse a backup's files to download them or restore them to ${esc(j.client_name)}.</p>
+      ${d.error ? `<div class="result bad">${esc(d.error)}</div>` : d.snapshots.length ? `<div class="tablewrap"><table><thead><tr><th>Taken</th><th>Size</th><th>Verified</th><th></th></tr></thead><tbody>
         ${d.snapshots.map(s => `<tr><td>${esc(fmtTime(s.time))}${s.protected ? ` <span class="pill busy">Protected</span>` : ""}</td><td>${esc(bytes(s.size))}</td>
-        <td>${s.verified === "ok" ? `<span class="pill ok">OK</span>` : s.verified === "failed" ? `<span class="pill bad">Failed</span>` : `<span class="muted small">Not yet</span>`}</td></tr>`).join("")}
+        <td>${s.verified === "ok" ? `<span class="pill ok">OK</span>` : s.verified === "failed" ? `<span class="pill bad">Failed</span>` : `<span class="muted small">Not yet</span>`}</td>
+        <td class="right"><a class="btn small nowrap" href="${esc(restoreHref(id, d.destination_id, s.time))}">Browse files</a></td></tr>`).join("")}
         </tbody></table></div>` : `<p class="muted">No snapshots yet. They appear after the first successful run.</p>`}`).join("") || `<p class="muted">No destinations.</p>`;
   }).catch(ex => { if (token === routeToken) $("#snaps").innerHTML = `<div class="result bad">${esc(ex.message)}</div>`; });
+}
+
+/* ---------- restore: browse a backup, download, restore to the client ---------- */
+const ICON_DIR = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h5l1.5 1.5h6.5v8h-13z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
+const ICON_FILE = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z M9.5 1.5v3h3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`;
+function restoreHref(jobId, destId, time) { return `#/jobs/${jobId}/restore/${destId}/${time}`; }
+function restoreWhat(r) {
+  if (r.paths.length === 1) return r.paths[0] === "/" ? "Everything" : r.paths[0];
+  return plural(r.paths.length, "item");
+}
+function restoresTable(items) {
+  if (!items.length) return `<p class="muted">None yet. To restore, pick a backup under Snapshots and choose Browse files.</p>`;
+  return `<div class="tablewrap"><table><thead><tr><th>Started</th><th>Status</th><th>What</th><th>To</th></tr></thead><tbody>
+    ${items.map(({restore: r}) => `<tr class="clickable" data-href="#/restores/${esc(r.id)}"><td class="nowrap">${esc(fmtTime(r.started))}</td><td>${runPill(r.status)}</td>
+      <td><span class="mono">${esc(restoreWhat(r))}</span>${r.summary ? `<div class="summary">${esc(r.summary)}</div>` : ""}</td><td class="mono small">${esc(r.target)}</td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+async function viewRestoreBrowser(jobId, destId, time, token) {
+  const [{job: j}, {destinations}] = await Promise.all([api("GET", `/jobs/${jobId}`), api("GET", `/jobs/${jobId}/snapshots`)]);
+  if (token !== routeToken) return;
+  const back = `<a class="back" href="#/jobs/${esc(jobId)}">‹ ${esc(j.name)}</a>`;
+  const dest = destinations.find(d => d.destination_id === destId);
+  const snap = dest && dest.snapshots.find(s => String(s.time) === time);
+  if (!snap) {
+    render(`${back}<div class="banner bad">${esc(dest && dest.error ? dest.error : "That backup isn't on the server anymore. It may have been pruned.")}</div>`);
+    return;
+  }
+  const shares = j.shares.filter(s => snap.files.includes(s.archive + ".pxar.didx") || snap.files.includes(s.archive + ".mpxar.didx"));
+  if (!shares.length) { render(`${back}<div class="banner bad">This backup doesn't hold any of the job's folders.</div>`); return; }
+  const st = {share: shares[0], path: "/", sel: new Map(), encrypted: false, form: false};
+  render(`${back}
+    <div class="pagehead"><div><h1>Restore files</h1>
+      <p class="lede">From the backup taken ${esc(fmtTime(snap.time))} on ${esc(dest.destination_name)}. Download files here, or restore them to <a href="#/clients/${esc(j.client_id)}">${esc(j.client_name)}</a>.</p></div></div>
+    ${shares.length > 1 ? `<div class="seg mb-14" role="radiogroup" aria-label="Folder">${shares.map((s, i) => `<label><input type="radio" name="share" value="${i}" ${i ? "" : "checked"}><span class="mono">${esc(s.path)}</span></label>`).join("")}</div>` : ""}
+    <div class="panel"><nav class="rbcrumbs" id="rb-crumbs" aria-label="Folder"></nav><div id="rb-list"></div></div>
+    <div class="panel rbbar" id="rb-bar"></div>`);
+  const split = s => snap.files.includes(s.archive + ".mpxar.didx") ? 1 : 0;
+  const q = p => `destination=${encodeURIComponent(destId)}&time=${encodeURIComponent(time)}&archive=${encodeURIComponent(st.share.archive)}&split=${split(st.share)}&path=${encodeURIComponent(p)}`;
+  const covered = p => [...st.sel.keys()].some(s => s !== p && (s === "/" || p.startsWith(s + "/")));
+  const shown = p => (st.share.path === "/" ? "" : st.share.path) + (p === "/" ? (st.share.path === "/" ? "/" : "") : p);
+
+  const drawCrumbs = () => {
+    const parts = st.path === "/" ? [] : st.path.slice(1).split("/");
+    let acc = "";
+    $("#rb-crumbs").innerHTML = `<button type="button" data-go="/">${esc(st.share.path)}</button>` +
+      parts.map(n => { acc += "/" + n; return `<span class="sep">/</span><button type="button" data-go="${esc(acc)}">${esc(n)}</button>`; }).join("");
+    $$("#rb-crumbs [data-go]").forEach(b => b.addEventListener("click", () => { st.path = b.dataset.go; load(); }));
+  };
+  const load = async () => {
+    const share = st.share, path = st.path;
+    drawCrumbs();
+    $("#rb-list").innerHTML = `<div class="loading">Reading the backup…</div>`;
+    let d;
+    try { d = await api("GET", `/jobs/${jobId}/files?${q(path)}`); }
+    catch (ex) { if (token === routeToken) $("#rb-list").innerHTML = `<div class="result bad">${esc(ex.message)}</div>`; return; }
+    if (token !== routeToken || share !== st.share || path !== st.path) return;
+    st.encrypted = d.encrypted;
+    if (d.encrypted) { $("#rb-list").innerHTML = `<div class="result warn">${esc(d.error)}</div>`; drawBar(); return; }
+    if (!d.entries.length) { $("#rb-list").innerHTML = `<p class="muted">This folder is empty.</p>`; drawBar(); return; }
+    $("#rb-list").innerHTML = `<div class="tablewrap"><table><thead><tr><th class="rbcheck"><input type="checkbox" id="rb-all" aria-label="Select everything in this folder"></th>
+      <th>Name</th><th class="right">Size</th><th class="rbmod">Modified</th><th></th></tr></thead><tbody>
+      ${d.entries.map(e => {
+        const dir = e.type === "dir", inc = covered(e.path);
+        return `<tr><td class="rbcheck"><input type="checkbox" data-sel="${esc(e.path)}" data-dir="${dir ? 1 : 0}" ${st.sel.has(e.path) || inc ? "checked" : ""} ${inc ? `disabled title="Included: its folder is selected"` : ""} aria-label="Select ${esc(e.name)}"></td>
+          <td class="rbnamecell">${dir ? `<button type="button" class="rbname linkbtn" data-open="${esc(e.path)}">${ICON_DIR}<span>${esc(e.name)}</span></button>` : `<span class="rbname">${ICON_FILE}<span>${esc(e.name)}</span></span>`}</td>
+          <td class="right nowrap">${e.type === "file" ? esc(bytes(e.size)) : ""}</td><td class="nowrap rbmod">${e.mtime ? esc(fmtTime(e.mtime)) : ""}</td>
+          <td class="right">${dir || e.type === "file" ? `<a class="btn small nowrap" href="api/jobs/${esc(jobId)}/download?${esc(q(e.path))}${dir ? "&amp;folder=1" : ""}" download>${dir ? "Download .zip" : "Download"}</a>` : ""}</td></tr>`;
+      }).join("")}</tbody></table></div>`;
+    $$("#rb-list [data-open]").forEach(b => b.addEventListener("click", () => { st.path = b.dataset.open; load(); }));
+    const boxes = $$("#rb-list [data-sel]:not(:disabled)");
+    const all = $("#rb-all");
+    const syncAll = () => { all.checked = boxes.length > 0 && boxes.every(b => b.checked); all.disabled = !boxes.length; };
+    boxes.forEach(b => b.addEventListener("change", () => {
+      if (b.checked) st.sel.set(b.dataset.sel, b.dataset.dir === "1"); else st.sel.delete(b.dataset.sel);
+      syncAll(); drawBar();
+    }));
+    all.addEventListener("change", () => {
+      boxes.forEach(b => { b.checked = all.checked; if (all.checked) st.sel.set(b.dataset.sel, b.dataset.dir === "1"); else st.sel.delete(b.dataset.sel); });
+      drawBar();
+    });
+    syncAll();
+    drawBar();
+  };
+  const drawBar = () => {
+    const bar = $("#rb-bar");
+    if (st.form) return;
+    bar.classList.remove("open");
+    const everything = `<button type="button" class="btn" data-everything>Restore everything in <span class="mono">${esc(st.share.path)}</span>…</button>`;
+    if (st.encrypted) { bar.innerHTML = `<div class="btnrow">${everything}</div>`; bindBar(); return; }
+    if (!st.sel.size) {
+      bar.innerHTML = `<p class="muted m-0">Tick files and folders to restore them to ${esc(j.client_name)}. A folder is restored with everything in it.</p><div class="btnrow mt-12">${everything}</div>`;
+      bindBar(); return;
+    }
+    const paths = [...st.sel.keys()];
+    bar.innerHTML = `<p class="m-0"><b>${esc(plural(paths.length, "item"))} selected</b></p>
+      <div class="rbsel">${paths.slice(0, 8).map(p => `<span>${esc(shown(p))}</span>`).join("")}${paths.length > 8 ? `<span>and ${paths.length - 8} more</span>` : ""}</div>
+      <div class="btnrow"><button type="button" class="btn primary" data-restore>Restore…</button><button type="button" class="btn" data-clear>Clear selection</button></div>`;
+    bindBar();
+  };
+  const bindBar = () => {
+    const bar = $("#rb-bar");
+    const ev = $("[data-everything]", bar), rs = $("[data-restore]", bar), cl = $("[data-clear]", bar);
+    if (ev) ev.onclick = () => showForm(["/"]);
+    if (rs) rs.onclick = () => showForm([...st.sel.keys()]);
+    if (cl) cl.onclick = () => { st.sel.clear(); load(); };
+  };
+  const showForm = paths => {
+    st.form = true;
+    const bar = $("#rb-bar");
+    bar.classList.add("open");
+    const example = paths[0] === "/" ? "/Docs/a.txt" : paths[0];
+    const what = paths[0] === "/" ? `everything in <span class="mono">${esc(st.share.path)}</span>` : esc(plural(paths.length, "item"));
+    bar.innerHTML = `<h2>Restore ${what} to ${esc(j.client_name)}</h2>
+      <p class="hint m-0 mb-14">${esc(j.client_name)} only restores backups it made itself through PBC Manager, so very old backups may be refused. Their files can still be downloaded.</p>
+      <div class="field"><span>Where to</span><div class="choice" role="radiogroup" aria-label="Where to restore">
+        <label class="check"><input type="radio" name="where" value="orig" checked><span><b>Where they came from</b><br><span class="hint mono">${esc(st.share.path)}</span></span></label>
+        <label class="check"><input type="radio" name="where" value="folder"><span><b>Another folder</b><br><span class="hint">Files keep their folders inside it, so <span class="mono">${esc(shown(example))}</span> goes to <span class="mono">/root/restored${esc(example)}</span>.</span></span></label>
+      </div></div>
+      <div class="rbfolder hidden" id="rb-folder"><label class="field"><span>Folder on ${esc(j.client_name)}</span><input type="text" id="rb-path" class="mono" placeholder="/root/restored" autocomplete="off"></label>
+        <button type="button" class="btn" id="rb-pick">Browse…</button></div>
+      <div class="field mt-16"><span>If a file already exists</span><div class="choice" role="radiogroup" aria-label="If a file already exists">
+        <label class="check"><input type="radio" name="exist" value="keep" checked><span><b>Keep the existing file</b><br><span class="hint">Only files that are missing are restored.</span></span></label>
+        <label class="check"><input type="radio" name="exist" value="replace"><span><b>Replace it with the backup's copy</b><br><span class="hint">Changes made since this backup are lost.</span></span></label>
+      </div></div>
+      <div class="result bad hidden" id="rb-err"></div>
+      <div class="btnrow mt-16"><button type="button" class="btn primary" id="rb-go">Start restore</button><button type="button" class="btn" id="rb-back">Cancel</button></div>`;
+    const folderOn = () => $("[name=where]:checked", bar).value === "folder";
+    $$("[name=where]", bar).forEach(r => r.addEventListener("change", () => $("#rb-folder").classList.toggle("hidden", !folderOn())));
+    $("#rb-pick").onclick = async () => { const p = await pickFolder(j.client_id, $("#rb-path").value || "/", true); if (p) $("#rb-path").value = p; };
+    $("#rb-back").onclick = () => { st.form = false; drawBar(); };
+    $("#rb-go").onclick = async () => {
+      const replace = $("[name=exist]:checked", bar).value === "replace";
+      const folder = folderOn() ? $("#rb-path").value.trim() : "";
+      if (folderOn() && !folder.startsWith("/")) { showError($("#rb-err"), "Enter the folder's full path, starting with /."); return; }
+      if (replace && !confirm(`Replace files in ${folder || st.share.path} with the backup's copies? Changes made since ${fmtTime(snap.time)} will be lost.`)) return;
+      const btn = $("#rb-go"); btn.disabled = true; btn.textContent = "Starting…";
+      try {
+        const r = await api("POST", `/jobs/${jobId}/restore`, {destination_id: destId, snapshot: snap.time, archive: st.share.archive, paths, folder, overwrite: replace});
+        location.hash = `#/restores/${r.restore.restore.id}`;
+      } catch (ex) { showError($("#rb-err"), ex.message); btn.disabled = false; btn.textContent = "Start restore"; }
+    };
+    bar.scrollIntoView({block: "nearest"});
+  };
+  $$("[name=share]").forEach(r => r.addEventListener("change", () => {
+    st.share = shares[+r.value]; st.path = "/"; st.sel.clear(); st.form = false; load();
+  }));
+  await load();
+}
+
+async function viewRestore(id, token) {
+  render(`<a class="back" id="rs-back" href="#/jobs">‹ Backup jobs</a>
+    <div class="pagehead"><div><h1 id="rs-title">Restore</h1><p class="lede" id="rs-sub"></p></div><div class="btnrow" id="rs-actions"></div></div>
+    <div id="rs-result"></div>
+    <div class="panel mt-16"><h2>Details</h2><dl class="kv" id="rs-kv"></dl></div>
+    <pre class="log" id="log" tabindex="0" aria-label="Restore log"></pre>`);
+  let running = true;
+  const draw = async () => {
+    const d = await api("GET", `/restores/${id}`);
+    if (token !== routeToken) return;
+    const r = d.restore;
+    running = r.status === "running";
+    const back = $("#rs-back");
+    back.href = `#/jobs/${r.job_id}`; back.textContent = `‹ ${r.job_name}`;
+    $("#rs-title").innerHTML = `Restore ${runPill(r.status)}`;
+    $("#rs-sub").textContent = `${d.client_name || "A removed client"}. Began ${fmtTime(r.started)}, ${running ? "running for " : "took "}${dur(r.started, r.ended || null)}.`;
+    $("#rs-actions").innerHTML = running ? `<button class="btn danger" id="rs-cancel">Cancel restore</button>`
+      : `<a class="btn" href="${esc(restoreHref(r.job_id, r.destination_id, r.snapshot))}">Restore more from this backup</a>`;
+    const cancel = $("#rs-cancel");
+    if (cancel) cancel.onclick = async () => {
+      cancel.disabled = true;
+      try { await api("POST", `/restores/${id}/cancel`); toast("Cancelling the restore."); await draw(); }
+      catch (ex) { toast(ex.message, "bad"); cancel.disabled = false; }
+    };
+    const kind = {success: "ok", failed: "bad", cancelled: "warn"}[r.status] || "info";
+    $("#rs-result").innerHTML = (running ? `<div class="result info">Restoring now. Files are unpacked next to where they go, then moved into place when it's done.</div>`
+      : r.summary ? `<div class="result ${kind}">${esc(r.summary)}</div>` : "") + (d.warning ? `<div class="result warn">${esc(d.warning)}</div>` : "");
+    $("#rs-kv").innerHTML = `<dt>Backup</dt><dd>${esc(fmtTime(r.snapshot))} on ${esc(r.destination_name)}</dd>
+      <dt>Folder</dt><dd class="mono">${esc(d.folder_path || r.archive + ".pxar")}</dd>
+      <dt>What</dt><dd>${r.paths.slice(0, 20).map(p => `<div class="mono">${esc(p === "/" ? "Everything" : p)}</div>`).join("")}${r.paths.length > 20 ? `<div class="sub">and ${r.paths.length - 20} more</div>` : ""}</dd>
+      <dt>Restored to</dt><dd class="mono">${esc(r.target)}</dd>
+      <dt>Existing files</dt><dd>${r.overwrite ? "Replaced with the backup's copy" : "Kept"}</dd>`;
+    const log = $("#log");
+    log.innerHTML = d.log ? esc(d.log).replace(/^.*\b(error|couldn't)\b.*$/gim, m => `<span class="err">${m}</span>`) : running ? "Waiting for the client…" : "No log.";
+    if (!running) stopPoll();
+  };
+  await draw();
+  if (running) poll(draw, 2000);
 }
 
 async function viewJobForm(id, token, presetClient) {

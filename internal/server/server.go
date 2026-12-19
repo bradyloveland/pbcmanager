@@ -467,6 +467,9 @@ func (s *Server) apiLimit(needAuth bool, limit int64, fn handler) http.HandlerFu
 			}
 			return
 		}
+		if _, ok := v.(streamed); ok {
+			return
+		}
 		writeJSON(w, http.StatusOK, v)
 	}
 }

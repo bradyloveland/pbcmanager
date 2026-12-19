@@ -391,3 +391,25 @@ dialog::backdrop{background:rgba(10,18,26,.5)}
 .tagadd input{flex:1;min-width:0}
 .groupby{display:inline-flex;align-items:center;gap:8px}
 .groupby .seg label{padding:4px 12px;font-size:13.5px}
+
+/* Restore: browsing a backup */
+.rbcrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;font-family:var(--mono);font-size:13px;margin:0 0 12px}
+.rbcrumbs button{background:none;border:0;padding:3px 5px;border-radius:var(--r-sm);color:var(--accent);cursor:pointer;font:inherit}
+.rbcrumbs button:hover{background:var(--surface-2)}
+.rbcrumbs button:last-child{color:var(--ink);font-weight:560}
+.rbcrumbs .sep{color:var(--muted)}
+.rbname{display:inline-flex;align-items:center;gap:8px;overflow-wrap:anywhere;text-align:left}
+td.rbnamecell{min-width:9em}
+.rbname svg{flex:none;color:var(--muted)}
+.rbname.linkbtn{text-decoration:none}
+.rbname.linkbtn:hover span{text-decoration:underline;text-underline-offset:3px}
+th.rbcheck,td.rbcheck{width:30px;padding-right:0}
+.rbcheck input{accent-color:var(--accent);margin:2px 0 0}
+.rbbar{position:sticky;bottom:12px;box-shadow:0 6px 24px rgba(10,18,26,.14)}
+.rbbar.open{position:static;box-shadow:none}
+@media (max-width:640px){.rbmod{display:none}}
+.rbbar h2{margin-top:0}
+.rbsel{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+.rbsel span{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:3px 8px;word-break:break-all}
+.rbfolder{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:4px 0 0 26px}
+.rbfolder .field{flex:1;min-width:220px}
